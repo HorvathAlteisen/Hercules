@@ -14779,6 +14779,11 @@ static struct skill_unit_group *skill_unitsetting(struct block_list *src, uint16
 		case RA_ICEBOUNDTRAP:
 			val1 = 3500;
 			break;
+		case CR_GRANDCROSS:
+		case NPC_GRANDDARKNESS:
+			// Every cell stops dealing damage after it dealt damage three times.
+			val1 = 3;
+			break;
 		case GS_DESPERADO:
 			val1 = abs(layout->dx[i]);
 			val2 = abs(layout->dy[i]);
@@ -15234,9 +15239,6 @@ static int skill_unit_onplace_timer(struct skill_unit *src, struct block_list *b
 		if (diff < 0)
 			return 0;
 		ts->tick = tick + sg->interval;
-
-		if ((skill_id == CR_GRANDCROSS || skill_id == NPC_GRANDDARKNESS) && !battle_config.gx_allhit)
-			ts->tick += (int64)sg->interval * (map->count_oncell(bl->m, bl->x, bl->y, BL_CHAR, 0) - 1);
 	}
 
 	if (
@@ -15388,6 +15390,14 @@ static int skill_unit_onplace_timer(struct skill_unit *src, struct block_list *b
 		case GS_DESPERADO:
 			if (rnd() % 100 < src->val1)
 				skill->attack(BF_WEAPON, ss, &src->bl, bl, sg->skill_id, sg->skill_lv, tick, 0);
+			break;
+		case CR_GRANDCROSS:
+		case NPC_GRANDDARKNESS:
+			// The budget belongs to the cell, so targets that share a cell spend it together.
+			if (!battle_config.gx_allhit)
+				src->val1--;
+			skill->attack(skill->get_type(sg->skill_id, sg->skill_lv), ss, &src->bl, bl, sg->skill_id, sg->skill_lv,
+			              tick, 0);
 			break;
 		default:
 			skill->attack(skill->get_type(sg->skill_id, sg->skill_lv), ss, &src->bl, bl, sg->skill_id, sg->skill_lv,
@@ -20987,6 +20997,14 @@ static int skill_unit_timer_sub(union DBKey key, struct DBData *data, va_list ap
 				group->unit_id = UNT_USED_TRAPS;
 				group->limit   = DIFF_TICK32(tick, group->tick) + 1500;
 			}
+			break;
+		case UNT_DUMMYSKILL:
+			// UNT_DUMMYSKILL is shared, so only Grand Cross and Grand Darkness have a hit budget.
+			if (
+			  (group->skill_id == CR_GRANDCROSS || group->skill_id == NPC_GRANDDARKNESS)
+			  && su->val1 <= 0
+			)
+				skill->delunit(su);
 			break;
 		}
 	}
