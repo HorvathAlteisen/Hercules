@@ -4555,9 +4555,13 @@ static struct Damage battle_calc_magic_attack(struct block_list *src, struct blo
 
 		ad.damage = battle->calc_defense(BF_MAGIC, src, target, skill_id, skill_lv, ad.damage, flag.imdef, 0);
 
-		if (ad.damage < 1)
-			ad.damage = 1;
-		else if (sc) { // only applies when hit
+		bool grandcross = (skill_id == CR_GRANDCROSS || skill_id == NPC_GRANDDARKNESS);
+
+		if (ad.damage < 1) {
+			// Grand Cross adds the physical part first, so its minimum applies to the sum.
+			if (!grandcross)
+				ad.damage = 1;
+		} else if (sc) { // only applies when hit
 			// TODO: there is another factor that contribute with the damage and need to be formulated. [malufett]
 			switch (skill_id) {
 			case MG_LIGHTNINGBOLT:
@@ -4579,25 +4583,36 @@ static struct Damage battle_calc_magic_attack(struct block_list *src, struct blo
 			}
 		}
 
-		if (!(nk & NK_NO_ELEFIX))
+		if (!grandcross && !(nk & NK_NO_ELEFIX))
 			ad.damage = battle->attr_fix(src, target, ad.damage, s_ele, tstatus->def_ele, tstatus->ele_lv);
 
-		if (skill_id == CR_GRANDCROSS || skill_id == NPC_GRANDDARKNESS) {
+		if (grandcross) {
 			// Apply the physical part of the skill's damage. [Skotlex]
+			// Both parts keep their sign so that they can offset each other. The
+			// minimum of 1, the skill ratio and the element table are applied to the sum.
 			struct Damage wd = battle->calc_weapon_attack(src, target, skill_id, skill_lv, mflag);
-			ad.damage = battle->attr_fix(src, target, wd.damage + ad.damage, s_ele, tstatus->def_ele, tstatus->ele_lv)
-			          * (100 + 40 * skill_lv)
-			          / 100;
-			if (src == target) {
-				if (src->type == BL_PC)
-					ad.damage = ad.damage / 2;
-				else
-					ad.damage = 0;
-			}
+
+			ad.damage = wd.damage + ad.damage;
+			if (ad.damage < 1)
+				ad.damage = 1;
+			ad.damage = ad.damage * (100 + 40 * skill_lv) / 100;
+			ad.damage = battle->attr_fix(src, target, ad.damage, s_ele, tstatus->def_ele, tstatus->ele_lv);
+
+			// The element table is applied a second time, but only to the damage a
+			// target takes. The damage the caster deals to itself gets it once.
+			if (src != target)
+				ad.damage = battle->attr_fix(src, target, ad.damage, s_ele, tstatus->def_ele, tstatus->ele_lv);
 		}
 #ifndef RENEWAL
 		ad.damage = battle->calc_cardfix(BF_MAGIC, src, target, nk, s_ele, 0, ad.damage, 0, ad.flag);
 #endif
+		if (grandcross && src == target) {
+			// The caster takes half of its own damage, a monster takes none.
+			if (src->type == BL_PC)
+				ad.damage = ad.damage / 2;
+			else
+				ad.damage = 0;
+		}
 	}
 
 	damage_div_fix(ad.damage, ad.div_);
@@ -6493,6 +6508,11 @@ static struct Damage battle_calc_weapon_attack(struct block_list *src, struct bl
 		ATK_ADD(temp * 2);
 #endif
 
+	// Grand Cross adds this to its magic part, which applies the skill ratio and the
+	// element table to the sum. The physical part must not get an element of its own.
+	if (skill_id == CR_GRANDCROSS || skill_id == NPC_GRANDDARKNESS)
+		return wd; // Enough, rest is not needed.
+
 #ifndef RENEWAL
 	wd.damage
 	  = battle->calc_elefix(src, target, skill_id, skill_lv, wd.damage, nk, n_ele, s_ele, s_ele_, false, flag.arrow);
@@ -6501,8 +6521,6 @@ static struct Damage battle_calc_weapon_attack(struct block_list *src, struct bl
 		                                 flag.arrow);
 #endif
 
-	if (skill_id == CR_GRANDCROSS || skill_id == NPC_GRANDDARKNESS)
-		return wd; // Enough, rest is not needed.
 #ifndef HMAP_ZONE_DAMAGE_CAP_TYPE
 	if (skill_id) {
 		for (i = 0; i < map->list[target->m].zone->capped_skills_count; i++) {
