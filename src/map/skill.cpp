@@ -2927,7 +2927,12 @@ static int skill_counter_additional_effect(struct block_list *src, struct block_
 		break;
 	case CR_GRANDCROSS:
 	case NPC_GRANDDARKNESS:
-		attack_type |= BF_WEAPON;
+		// The damage the caster deals to itself is the only part that counts as
+		// physical damage received. The damage the cells deal to a target stays magic.
+		if (src == bl) {
+			attack_type |= BF_WEAPON;
+			attack_type &= ~BF_MAGIC;
+		}
 		break;
 	case LG_HESPERUSLIT:
 		if (sc && sc->data[SC_FORCEOFVANGUARD] && sc->data[SC_BANDING] && sc->data[SC_BANDING]->val2 > 6) {
@@ -4187,9 +4192,6 @@ static int skill_attack(int attack_type, struct block_list *src, struct block_li
 			skill->addtimerskill(src, tick + 800, bl->id, skill->area_temp[4], skill->area_temp[5], skill_id, skill_lv,
 			                     0, flag);
 	}
-
-	if (skill_id == CR_GRANDCROSS || skill_id == NPC_GRANDDARKNESS)
-		dmg.flag |= BF_WEAPON;
 
 	if (
 	  sd
